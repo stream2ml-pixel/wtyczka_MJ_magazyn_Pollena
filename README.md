@@ -1,0 +1,1 @@
+# wtyczka_MJ_magazyn_Pollena
