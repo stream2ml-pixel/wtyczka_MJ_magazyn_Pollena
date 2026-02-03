@@ -1,0 +1,131 @@
+ {$AT TDictionaryResult}
+{$AT TfDokDyspozycjaMag}
+{$AT TfMscskladowaniaLog}
+{$AT TLogMagServicePlugins}
+
+
+
+var
+okno:TfDokDyspozycjaMag;
+plugins : TLogMagServicePlugins;
+
+function WybierzLokalizacje(idMag:Integer):Integer;
+var
+    wMsc :TfMscskladowaniaLog;
+    res:Integer;
+begin
+    res:=0;
+    try
+       wMsc:=TfMscskladowaniaLog.MCreateMag(nil, idMag, true, false);
+       wMsc.ShowStdDictionaryWnd(wMsc.QueryMain.IdColumns, res);
+    finally
+      wMsc.Free;
+      Result:=res;
+    end
+end;
+
+
+function dodajPozPrzyg(id_pozdysp,id_danedostawalog,id_msc,ilosc:String) : String;
+var
+restRequest :String;
+begin
+    restRequest:='{"Id_PozDysp":' + id_pozdysp + ',"IloscPrzyg":'+ ilosc +', "ID_DaneDostawaLog":' +  id_danedostawalog +', "ID_MscSkladowania_Na":' +  id_msc + '}'
+    Result:=plugins.DodajPozPrzygDyspozycjaMag(restRequest);
+    //Inf300(Result);
+end;
+
+procedure RealizujDysp(idDysp,idMiejsce:String);
+var
+ query,idPozdysp,idKartoteka,ilosc,idDanedostawalog,przygotowano:String;
+ data : TDataSource;
+begin
+     try
+       plugins := TLogMagServicePlugins.Create(self);
+       plugins.ShowWindow:=FALSE;
+
+       query:= 'select P.ID_POZDYSP, P.ID_KARTOTEKA, d.ILOSCDOST as ilosc, d.id_danedostawalog '
+       +'from POZDYSP P '
+       +'join pozdyspsprz ps on p.id_pozdysp = ps.id_pozdysp and ps.rodzajsprz=53 '
+       +'join dostawa d on ps.id_poz = d.id_poz '
+       +'where p.przygotowano=0 and p.ILOSCPRZYG=0 and P.ID_DYSP = ' + idDysp;
+       //Inf300(query);
+       data := OpenQuerySQL(query,0);
+
+       data.DataSet.First;
+       while not data.DataSet.EOF do
+       begin
+          idPozdysp:=data.DataSet.FIELDBYNAME('id_pozdysp').ASSTRING;
+          idKartoteka:=data.DataSet.FIELDBYNAME('id_kartoteka').ASSTRING;
+          ilosc:=data.DataSet.FIELDBYNAME('ilosc').ASSTRING;
+          ilosc:=StringReplace(ilosc, ',', '.',[rfReplaceAll]);
+          idDanedostawalog:=data.dataset.fieldbyname('id_danedostawalog').asstring;
+
+          dodajPozPrzyg(idPozdysp, idDanedostawalog, idMiejsce, ilosc);
+
+          data.DataSet.Next;
+       end;
+       CloseQuerySQL(data);
+
+
+       przygotowano:=GetFromQuerySQL('select procprzyg from dysp where id_dysp ='+ idDysp, 0);
+       if(przygotowano='100') then
+       begin
+         plugins.RealizujDyspozycje('{"ID_Dysp":' + idDysp + '}');
+         okno.DS_main.dataset.REFRESH;
+       end;
+
+    finally
+      plugins.Free;
+    end;
+
+end;
+
+procedure Rozloz(sender:TObject);
+var
+idSpisDok,idDysp:String;
+idMagazyn, czyAdhoc, idMiejsce:integer;
+begin
+   if(okno.DS_main.DataSet.FIELDBYNAME('ID_DYSP').asstring='') then exit;
+
+   idDysp:=okno.DS_main.DataSet.FIELDBYNAME('ID_DYSP').asstring;
+
+   idSpisDok:=GetFromQuerySQL('select df.id_spisdok from dysp d join defdok df on d.id_defdok=df.id_defdok where d.id_dysp='+idDysp, 0);
+   if(idSpisDok<>'1390') then
+   begin
+       BladOk400('Funkcjonalnoœæ dostêpna tylko dla przyjêæ');
+       exit;
+   end;
+
+   czyAdhoc:=StrToInt0(GetFromQuerySQL('select count(*) from dyspsprz where RODZAJSPRZ=53 and id_dysp='+idDysp, 0));
+   if(czyAdhoc=0) then
+   begin
+       BladOk400('Funkcjonalnoœæ dostêpna tylko dla dyspozycji wygenerowanych dla dokumentów magazynowych.');
+       exit;
+   end;
+
+   idMagazyn:=okno.DS_main.DataSet.FIELDBYNAME('ID_MAGAZYN').asinteger;
+   idMiejsce:= WybierzLokalizacje(idMagazyn);
+   if(idMiejsce=0) then exit;
+
+   if(not PytTNie('Czy na pewno roz³o¿yæ wszystkie pozycje w wybranej lokalizacji?')) then exit;
+
+   RealizujDysp(idDysp,inttostr(idMiejsce));
+end;
+
+
+
+begin
+     if not(self is TfDokDyspozycjaMag) then exit;
+     okno:=TfDokDyspozycjaMag(self);
+
+     if((okno.WindowId=64080) or (okno.WindowId=64082)) then
+     begin
+        PluginsAddColorImage('logistic1_ok_24', 'logistic1_ok_24_1', 1);
+        PluginsAddAction(self, 'Roz³ó¿ wszystko na wybrane miejsce', 'logistic1_ok_24_1' ,@Rozloz);
+
+     end;
+
+
+
+end.
+
